@@ -6,9 +6,10 @@ content:
     hosts:
       - http://localhost:9200
   synchronization:
-    token: "ILoveMorten"
+    token: "test-jenkins-token-0123456789"
+    webhookToken: "test-webhook-token-0123456789"
     command: "contentful-crawl"
-    jenkinsJobUrl: "http://builds.gbif.org/job/run-content-crawler/buildWithParameters"
+    jenkinsJobUrl: "https://builds.gbif.org/job/run-content-crawler/buildWithParameters"
     environments:
       dev:
         repository: "snapshots"

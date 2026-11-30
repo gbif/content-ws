@@ -36,9 +36,20 @@ public class SynchronizationProperties {
     "https://builds.gbif.org/job/run-content-crawler/buildWithParameters";
 
   /**
-   * Jenkins job security token.
+   * Jenkins job security token. Sent to Jenkins when a full crawl is triggered.
    */
   private String token;
+
+  /**
+   * Bearer token Contentful must send to call the synchronization webhook. Keep it different from
+   * the Jenkins token; if it isn't set, the Jenkins token is used for backwards compatibility.
+   */
+  private String webhookToken;
+
+  /**
+   * Connection and read timeout, in milliseconds, for calls to Jenkins.
+   */
+  private int jenkinsTimeoutMs = 30_000;
 
   /**
    * Command parameter of the Jenkins sync job.

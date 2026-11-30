@@ -17,15 +17,19 @@ import org.gbif.content.crawl.conf.ContentCrawlConfiguration;
 import org.gbif.content.crawl.contentful.crawl.EsDocBuilder;
 import org.gbif.content.crawl.contentful.crawl.VocabularyTerms;
 import org.gbif.content.crawl.es.ElasticSearchUtils;
+import org.gbif.content.exception.WebApplicationException;
+import org.gbif.content.service.ContentfulPreviewService;
 
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch.core.SearchResponse;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -33,31 +37,25 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.contentful.java.cda.CDAClient;
 import com.contentful.java.cda.CDAEntry;
 import com.contentful.java.cda.CDAResourceNotFoundException;
 import com.contentful.java.cma.CMAClient;
 import com.contentful.java.cma.model.CMAContentType;
 
-import io.github.resilience4j.ratelimiter.annotation.RateLimiter;
-import io.github.resilience4j.retry.annotation.Retry;
 import lombok.SneakyThrows;
 
 @RequestMapping(value = "content", produces = MediaType.APPLICATION_JSON_VALUE)
 @RestController
 public class ContentResource {
 
-  private static final int LEVELS = 2;
-
-  private static final String LOCALE_PARAM = "locale";
-
-  private static final String ALL = "*";
-
   private static final String CONTENT_ALIAS = "content";
+
+  /** Contentful entry ids: letters, digits, '.', '_' and '-', at most 64 characters. */
+  private static final Pattern ENTRY_ID = Pattern.compile("^[a-zA-Z0-9._-]{1,64}$");
 
   private final ElasticsearchClient esClient;
 
-  private final CDAClient cdaPreviewClient;
+  private final ContentfulPreviewService previewService;
 
   private final CMAClient cmaClient;
 
@@ -72,12 +70,12 @@ public class ContentResource {
   @Autowired
   public ContentResource(
       ElasticsearchClient esClient,
-      CDAClient cdaPreviewClient,
+      ContentfulPreviewService previewService,
       VocabularyTerms vocabularyTerms,
       ContentCrawlConfiguration.Contentful configuration,
       CMAClient cmaClient) {
     this.esClient = esClient;
-    this.cdaPreviewClient = cdaPreviewClient;
+    this.previewService = previewService;
     this.vocabularyTerms = vocabularyTerms;
     this.configuration = configuration;
     this.cmaClient = cmaClient;
@@ -109,6 +107,7 @@ public class ContentResource {
    */
   @GetMapping("{id}")
   public ResponseEntity<Map<String, Object>> getContent(@PathVariable("id") String id) {
+    validateId(id);
     return ResponseEntity.of(getEsDoc(id));
   }
 
@@ -141,8 +140,9 @@ public class ContentResource {
    */
   @GetMapping("{id}/preview")
   public ResponseEntity<Map<String, Object>> getContentPreview(@PathVariable("id") String id) {
+    validateId(id);
     try {
-      CDAEntry cdaEntry = fetchEntry(cdaPreviewClient, id, LEVELS, LOCALE_PARAM, ALL);
+      CDAEntry cdaEntry = previewService.fetchEntry(id);
       Map<String, Object> esDoc =
           new EsDocBuilder(cdaEntry, vocabularyTerms, getProjectContentId(), o -> {}).toEsDoc();
       getEsDoc(id).map(this::getTagFields).ifPresent(esDoc::putAll);
@@ -152,10 +152,9 @@ public class ContentResource {
     }
   }
 
-  @RateLimiter(name = "contentfulApi")
-  @Retry(name = "contentfulApiRetry")
-  public CDAEntry fetchEntry(
-      CDAClient cdaPreviewClient, String id, int levels, String localeParam, String all) {
-    return cdaPreviewClient.fetch(CDAEntry.class).include(levels).where(localeParam, all).one(id);
+  private static void validateId(String id) {
+    if (!ENTRY_ID.matcher(id).matches()) {
+      throw new WebApplicationException("Invalid id", HttpStatus.BAD_REQUEST);
+    }
   }
 }

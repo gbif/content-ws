@@ -25,7 +25,6 @@ import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Optional;
 import java.util.regex.Pattern;
-import java.util.Locale;
 import java.util.Map;
 
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -50,11 +49,11 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.sun.syndication.feed.synd.SyndEntry;
-import com.sun.syndication.feed.synd.SyndFeed;
-import com.sun.syndication.feed.synd.SyndFeedImpl;
-import com.sun.syndication.io.FeedException;
-import com.sun.syndication.io.SyndFeedOutput;
+import com.rometools.rome.feed.synd.SyndEntry;
+import com.rometools.rome.feed.synd.SyndFeed;
+import com.rometools.rome.feed.synd.SyndFeedImpl;
+import com.rometools.rome.io.FeedException;
+import com.rometools.rome.io.SyndFeedOutput;
 
 import biweekly.Biweekly;
 import biweekly.ICalendar;
@@ -74,7 +73,14 @@ public class EventsResource {
 
   private static final String GBIF_REGION_FIELD = "gbifRegion";
 
-  private static final Pattern HYPHEN = Pattern.compile("-");
+  /** BCP 47-like language tag, e.g. en, en-GB, zh-Hant-TW. */
+  private static final Pattern LANGUAGE_TAG =
+      Pattern.compile("^[a-zA-Z]{2,3}([-_][a-zA-Z0-9]{2,8}){0,3}$");
+
+  /**
+   * Maximum number of results a feed request may ask for.
+   */
+  static final int MAX_LIMIT = 100;
 
   /**
    * Default page size for ElasticSearch
@@ -209,7 +215,9 @@ public class EventsResource {
               })
           .orElse(new ResponseEntity<>(HttpStatus.NOT_FOUND));
     } catch (IOException ex) {
-      throw new RuntimeException(ex);
+      LOG.error("Error getting event {}", eventId, ex);
+      throw new WebApplicationException(
+          "Error querying content", HttpStatus.INTERNAL_SERVER_ERROR);
     }
   }
 
@@ -247,12 +255,13 @@ public class EventsResource {
       @PathVariable("acronym") String acronym,
       @PathVariable("language") String language,
       @RequestParam(value = "limit", required = false) Integer limit) {
+    String locale = getLocale(language);
     return toXmlAtomFeed(
         newNewsFeed(),
         Query.of(q -> q.term(t -> t.field("programmeTag").value(findProgrammeId(acronym)))),
         CREATED_AT_FIELD,
         configuration.getEsNewsIndex(),
-        getLocale(language),
+        locale,
         limit);
   }
 
@@ -264,6 +273,7 @@ public class EventsResource {
       @PathVariable("acronym") String acronym,
       @PathVariable("language") String language,
       @RequestParam(value = "limit", required = false) Integer limit) {
+    String locale = getLocale(language);
     return executeQuery(
             Query.of(q -> q.term(t -> t.field("programmeTag").value(findProgrammeId(acronym)))),
             CREATED_AT_FIELD,
@@ -276,7 +286,7 @@ public class EventsResource {
             searchHit ->
                 ConversionUtil.toFeedEntry(
                     searchHit,
-                    getLocale(language),
+                    locale,
                     configuration.getGbifPortalUrl() + configuration.getEsNewsIndex()))
         .toList();
   }
@@ -294,19 +304,27 @@ public class EventsResource {
    * Parse language into a Locale.
    */
   private String getLocale(String language) {
-    try {
-      Optional<String> optLanguage = Optional.ofNullable(language);
-      optLanguage.ifPresent(
-          languageLocale -> {
-            String localeStr = HYPHEN.matcher(language).replaceAll("_");
-            Locale.forLanguageTag(localeStr);
-          });
-      return optLanguage.orElse(configuration.getDefaultLocale());
-    } catch (IllegalArgumentException ex) {
-      LOG.error("Error generating locale", ex);
-      throw new WebApplicationException(
-          String.format("Language %s is not supported", language), HttpStatus.BAD_REQUEST);
+    if (language == null) {
+      return configuration.getDefaultLocale();
     }
+    if (!LANGUAGE_TAG.matcher(language).matches()) {
+      throw new WebApplicationException("Language is not supported", HttpStatus.BAD_REQUEST);
+    }
+    return language;
+  }
+
+  /**
+   * Validates the requested number of results.
+   */
+  private static int getSize(Integer limit, int defaultSize) {
+    if (limit == null) {
+      return defaultSize;
+    }
+    if (limit < 1 || limit > MAX_LIMIT) {
+      throw new WebApplicationException(
+          String.format("limit must be between 1 and %d", MAX_LIMIT), HttpStatus.BAD_REQUEST);
+    }
+    return limit;
   }
 
   /**
@@ -447,10 +465,12 @@ public class EventsResource {
               .index(idxName)
               .query(boolQueryBuilder.build())
               .sort(sort -> sort.field(f -> f.field(dateSortField).order(sortOrder)))
-              .size(Optional.ofNullable(limit).orElse(defaultSize))),
+              .size(getSize(limit, defaultSize))),
           Map.class);
     } catch (IOException ex) {
-      throw new RuntimeException(ex);
+      LOG.error("Error querying index {}", idxName, ex);
+      throw new WebApplicationException(
+          "Error querying content", HttpStatus.INTERNAL_SERVER_ERROR);
     }
   }
 }

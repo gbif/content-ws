@@ -62,7 +62,27 @@
     {
       "name": "content.synchronization.token",
       "type": "java.lang.String",
+      "description": "Jenkins job token, sent to Jenkins when a full crawl is triggered.",
       "sourceType": "org.gbif.content.config.SynchronizationProperties"
+    },
+    {
+      "name": "content.synchronization.webhookToken",
+      "type": "java.lang.String",
+      "description": "Bearer token Contentful must send to the synchronization webhook. Falls back to content.synchronization.token when not set.",
+      "sourceType": "org.gbif.content.config.SynchronizationProperties"
+    },
+    {
+      "name": "content.synchronization.jenkinsTimeoutMs",
+      "type": "java.lang.Integer",
+      "description": "Connection and read timeout, in milliseconds, for calls to Jenkins.",
+      "sourceType": "org.gbif.content.config.SynchronizationProperties",
+      "defaultValue": 30000
+    },
+    {
+      "name": "content.previewToken",
+      "type": "java.lang.String",
+      "description": "Bearer token required by /content/{id}/preview. The endpoint is public when not set.",
+      "sourceType": "org.gbif.content.config.ContentWsProperties"
     },
     {
       "name": "content.synchronization.command",

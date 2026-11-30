@@ -55,11 +55,38 @@ content:
   esDataUseIndex: "datause"
   gbifPortalUrl: https://www.gbif-dev.org/
 
+  # Optional; when set, /content/{id}/preview requires "Authorization: Bearer <previewToken>"
+  # previewToken:
   synchronization:
-    token: "ILoveMorten"
+    # No defaults for secrets: set these in the environment configuration (at least 16 characters).
+    # token: Jenkins job token, sent to Jenkins.
+    # webhookToken: bearer token Contentful sends to /content/sync.
     command: "contentful-crawl"
-    jenkinsJobUrl: "http://builds.gbif.org/job/run-content-crawler/buildWithParameters"
+    jenkinsJobUrl: "https://builds.gbif.org/job/run-content-crawler/buildWithParameters"
     version: "LATEST"
     classifier: "shaded"
     environments:
       dev: { "repository": "snapshots", "index": { "host": "http://localhost", "port": "9300", "cluster": "content-cluster" } }
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+resilience4j:
+  ratelimiter:
+    instances:
+      contentfulApi:
+        # The Contentful Preview API allows 14 requests per second per space
+        limitForPeriod: 10
+        limitRefreshPeriod: 1s
+        timeoutDuration: 2s
+  retry:
+    instances:
+      contentfulApiRetry:
+        maxAttempts: 3
+        waitDuration: 500ms
+        ignoreExceptions:
+          - com.contentful.java.cda.CDAResourceNotFoundException
+          - io.github.resilience4j.ratelimiter.RequestNotPermitted
