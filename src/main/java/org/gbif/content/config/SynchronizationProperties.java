@@ -41,8 +41,8 @@ public class SynchronizationProperties {
   private String token;
 
   /**
-   * Bearer token Contentful must send to call the synchronization webhook. Keep it different from
-   * the Jenkins token; if it isn't set, the Jenkins token is used for backwards compatibility.
+   * Bearer token Contentful must send to call the synchronization webhook. Required, and must
+   * differ from the Jenkins token.
    */
   private String webhookToken;
 

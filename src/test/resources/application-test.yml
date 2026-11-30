@@ -2,6 +2,7 @@ content:
   esNewsIndex: "news"
   esEventsIndex: "event"
   esDataUseIndex: "datause"
+  previewToken: "test-preview-token-0123456789"
   elasticsearch:
     hosts:
       - http://localhost:9200
@@ -15,7 +16,7 @@ content:
         repository: "snapshots"
         index:
           hosts:
-            - http://localhost:9300
+            - http://localhost:9200
 
 spring:
   cloud:

@@ -108,7 +108,13 @@ public class SyncResource {
    */
   @PostMapping(consumes = CONTENTFUL_CONTENT_TYPE)
   public ResponseEntity<?> sync(HttpServletRequest request) {
-    WebHookRequest webHookRequest = WebHookRequest.fromRequest(request);
+    WebHookRequest webHookRequest;
+    try {
+      webHookRequest = WebHookRequest.fromRequest(request);
+    } catch (IllegalArgumentException ex) {
+      LOG.warn("Malformed synchronization request: {}", ex.getMessage());
+      return ResponseEntity.badRequest().build();
+    }
     if (!esClients.containsKey(webHookRequest.getEnv())) {
       LOG.warn("Unknown synchronization environment {}", webHookRequest.getEnv());
       return ResponseEntity.badRequest().build();

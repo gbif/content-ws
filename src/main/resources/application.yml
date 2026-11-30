@@ -55,10 +55,10 @@ content:
   esDataUseIndex: "datause"
   gbifPortalUrl: https://www.gbif-dev.org/
 
-  # Optional; when set, /content/{id}/preview requires "Authorization: Bearer <previewToken>"
-  # previewToken:
+  # No defaults for secrets: set these in the environment configuration.
+  # All three are required, at least 16 characters, and must differ from each other.
+  # previewToken: bearer token required by /content/{id}/preview
   synchronization:
-    # No defaults for secrets: set these in the environment configuration (at least 16 characters).
     # token: Jenkins job token, sent to Jenkins.
     # webhookToken: bearer token Contentful sends to /content/sync.
     command: "contentful-crawl"
@@ -67,12 +67,6 @@ content:
     classifier: "shaded"
     environments:
       dev: { "repository": "snapshots", "index": { "host": "http://localhost", "port": "9300", "cluster": "content-cluster" } }
-
-management:
-  endpoints:
-    web:
-      exposure:
-        include: health
 
 resilience4j:
   ratelimiter:

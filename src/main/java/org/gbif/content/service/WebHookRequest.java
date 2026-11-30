@@ -146,6 +146,9 @@ public class WebHookRequest {
           .map(TOPICS::get)
           .ifPresent(webHookRequest::setTopic);
       JsonNode jsonWebHook = MAPPER.readTree(request.getInputStream());
+      if (jsonWebHook == null || !jsonWebHook.isObject()) {
+        throw new IllegalArgumentException("Webhook body must be a JSON object");
+      }
       webHookRequest.setType(jsonWebHook.at("/sys/type").asText(null));
       webHookRequest.setId(jsonWebHook.at("/sys/id").asText(null));
       webHookRequest.setContentTypeId(jsonWebHook.at("/sys/contentType/sys/id").asText(null));

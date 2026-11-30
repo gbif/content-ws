@@ -16,12 +16,9 @@ package org.gbif.content.config;
 import org.gbif.content.security.TokenAuthenticationFilter;
 import org.gbif.content.utils.Paths;
 
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpStatus;
@@ -37,14 +34,12 @@ import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 /**
- * Web security: the sync webhook needs the webhook token and, when a preview token is configured,
- * the Contentful preview endpoint needs the preview token. Everything else is public and read-only.
+ * Web security: the sync webhook needs the webhook token and the Contentful preview endpoint needs
+ * the preview token. Everything else is public and read-only.
  */
 @Configuration
 @EnableWebSecurity
 public class SecurityConfiguration {
-
-  private static final Logger LOG = LoggerFactory.getLogger(SecurityConfiguration.class);
 
   public static final String SYNC_ROLE = "SYNC";
   public static final String PREVIEW_ROLE = "PREVIEW";
@@ -56,24 +51,19 @@ public class SecurityConfiguration {
   public SecurityFilterChain filterChain(
       HttpSecurity http, SynchronizationProperties syncProperties, ContentWsProperties properties)
       throws Exception {
-    String webhookToken = resolveWebhookToken(syncProperties);
+    String webhookToken = syncProperties.getWebhookToken();
     String previewToken = properties.getPreviewToken();
-    boolean previewProtected = previewToken != null && !previewToken.isBlank();
-
-    Map<String, String> tokenRoles = new HashMap<>();
-    tokenRoles.put(webhookToken, SYNC_ROLE);
-    if (previewProtected) {
-      requireStrongToken("content.previewToken", previewToken);
-      if (previewToken.equals(webhookToken)) {
-        throw new IllegalStateException(
-            "content.previewToken must differ from the synchronization webhook token");
-      }
-      tokenRoles.put(previewToken, PREVIEW_ROLE);
-    } else {
-      LOG.warn(
-          "content.previewToken is not set: {} is publicly accessible and exposes draft content",
-          Paths.PREVIEW_PATH_PATTERN);
-    }
+    requireStrongToken("content.synchronization.webhookToken", webhookToken);
+    requireStrongToken("content.previewToken", previewToken);
+    requireDistinct(
+        "content.synchronization.webhookToken",
+        webhookToken,
+        "content.synchronization.token",
+        syncProperties.getToken());
+    requireDistinct(
+        "content.previewToken", previewToken, "content.synchronization.webhookToken", webhookToken);
+    requireDistinct(
+        "content.previewToken", previewToken, "content.synchronization.token", syncProperties.getToken());
 
     http.httpBasic(AbstractHttpConfigurer::disable)
         .formLogin(AbstractHttpConfigurer::disable)
@@ -83,37 +73,22 @@ public class SecurityConfiguration {
         .sessionManagement(
             session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
         .addFilterBefore(
-            new TokenAuthenticationFilter(tokenRoles), AnonymousAuthenticationFilter.class)
+            new TokenAuthenticationFilter(
+                Map.of(webhookToken, SYNC_ROLE, previewToken, PREVIEW_ROLE)),
+            AnonymousAuthenticationFilter.class)
         .exceptionHandling(
             ex -> ex.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
         .authorizeHttpRequests(
-            auth -> {
-              // Matched on the decoded path, the same way Spring MVC routes the request.
-              auth.requestMatchers(Paths.SYNC_RESOURCE_PATH, Paths.SYNC_RESOURCE_PATH + "/**")
-                  .hasRole(SYNC_ROLE);
-              if (previewProtected) {
-                auth.requestMatchers(Paths.PREVIEW_PATH_PATTERN).hasRole(PREVIEW_ROLE);
-              }
-              auth.anyRequest().permitAll();
-            });
+            auth ->
+                // Matched on the decoded path, the same way Spring MVC routes the request.
+                auth.requestMatchers(Paths.SYNC_RESOURCE_PATH)
+                    .hasRole(SYNC_ROLE)
+                    .requestMatchers(Paths.PREVIEW_PATH_PATTERN)
+                    .hasRole(PREVIEW_ROLE)
+                    .anyRequest()
+                    .permitAll());
 
     return http.build();
-  }
-
-  /**
-   * The webhook token authenticates Contentful. It should differ from the Jenkins job token, which
-   * is sent to Jenkins; the Jenkins token is only used as a fallback for existing deployments.
-   */
-  static String resolveWebhookToken(SynchronizationProperties syncProperties) {
-    String webhookToken = syncProperties.getWebhookToken();
-    if (webhookToken == null || webhookToken.isBlank()) {
-      LOG.warn(
-          "content.synchronization.webhookToken is not set, falling back to the Jenkins token "
-              + "content.synchronization.token. Configure a separate webhook token.");
-      webhookToken = syncProperties.getToken();
-    }
-    requireStrongToken("content.synchronization.webhookToken", webhookToken);
-    return webhookToken;
   }
 
   private static void requireStrongToken(String name, String token) {
@@ -123,6 +98,12 @@ public class SecurityConfiguration {
     if (token.length() < MIN_TOKEN_LENGTH) {
       throw new IllegalStateException(
           name + " must be at least " + MIN_TOKEN_LENGTH + " characters long");
+    }
+  }
+
+  private static void requireDistinct(String name, String token, String otherName, String other) {
+    if (token.equals(other)) {
+      throw new IllegalStateException(name + " must differ from " + otherName);
     }
   }
 

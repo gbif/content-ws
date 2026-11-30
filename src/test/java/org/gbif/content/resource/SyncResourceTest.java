@@ -14,6 +14,13 @@
 package org.gbif.content.resource;
 
 import java.net.URI;
+import java.util.function.Function;
+
+import co.elastic.clients.elasticsearch._types.Result;
+import co.elastic.clients.elasticsearch.core.DeleteRequest;
+import co.elastic.clients.elasticsearch.core.DeleteResponse;
+import co.elastic.clients.util.ObjectBuilder;
+import org.mockito.ArgumentCaptor;
 
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 
@@ -40,6 +47,9 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 import org.springframework.test.web.servlet.MockMvc;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -177,5 +187,54 @@ public class SyncResourceTest {
                 .header(HttpHeaders.AUTHORIZATION, getAuthCredentials()))
         .andExpect(status().isBadRequest());
     verifyNoInteractions(searchIndex);
+  }
+
+  @Test
+  public void testMalformedBodyIsBadRequest() throws Exception {
+    for (String body : new String[] {"{not json", "", "[]", "\"text\""}) {
+      mockMvc
+          .perform(
+              post(Paths.SYNC_RESOURCE_PATH)
+                  .param("env", "dev")
+                  .content(body)
+                  .contentType(SyncResource.CONTENTFUL_CONTENT_TYPE)
+                  .header(
+                      WebHookRequest.CONTENTFUL_TOPIC_HEADER,
+                      WebHookRequest.Topic.EntryPublish.getValue())
+                  .header(HttpHeaders.AUTHORIZATION, getAuthCredentials()))
+          .andExpect(status().isBadRequest());
+    }
+    verifyNoInteractions(jenkinsJobClient);
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  public void testDeleteFromContentIndex() throws Exception {
+    when(searchIndex.delete(any(Function.class)))
+        .thenReturn(
+            DeleteResponse.of(
+                d ->
+                    d.index("datause")
+                        .id("82531")
+                        .result(Result.Deleted)
+                        .version(1L)
+                        .seqNo(1L)
+                        .primaryTerm(1L)
+                        .shards(sh -> sh.total(1).successful(1).failed(0))));
+
+    mockMvc
+        .perform(
+            syncRequest(
+                    URI.create(Paths.SYNC_RESOURCE_PATH), "DataUse", WebHookRequest.Topic.EntryDelete)
+                .header(HttpHeaders.AUTHORIZATION, getAuthCredentials()))
+        .andExpect(status().isOk());
+
+    ArgumentCaptor<Function<DeleteRequest.Builder, ObjectBuilder<DeleteRequest>>> captor =
+        ArgumentCaptor.forClass(Function.class);
+    verify(searchIndex).delete(captor.capture());
+    DeleteRequest request = captor.getValue().apply(new DeleteRequest.Builder()).build();
+    assertEquals("datause", request.index());
+    assertEquals("82531", request.id());
+    verifyNoInteractions(jenkinsJobClient);
   }
 }
