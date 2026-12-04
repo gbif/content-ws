@@ -33,6 +33,11 @@ public class ContentWsProperties {
 
   private String gbifPortalUrl = "http://www.gbif.org/";
 
+  /**
+   * Bearer token required to call the Contentful preview endpoint. Required.
+   */
+  private String previewToken;
+
   private SynchronizationProperties synchronization;
 
   private ElasticsearchProperties elasticsearch;

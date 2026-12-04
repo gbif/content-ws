@@ -15,6 +15,8 @@ package org.gbif.content.resource;
 
 import org.gbif.content.config.ContentWsConfiguration;
 import org.gbif.content.config.ContentWsProperties;
+import org.gbif.content.crawl.conf.ContentCrawlConfiguration;
+import org.gbif.content.crawl.es.ElasticSearchUtils;
 import org.gbif.content.service.JenkinsJobClient;
 import org.gbif.content.service.WebHookRequest;
 import org.gbif.content.service.WebHookRequest.Topic;
@@ -24,7 +26,7 @@ import java.io.IOException;
 import java.util.Collections;
 import java.util.Map;
 import java.util.Optional;
-import java.util.regex.Pattern;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -33,6 +35,7 @@ import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch.core.DeleteResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -50,11 +53,11 @@ public class SyncResource {
 
   public static final String CONTENTFUL_CONTENT_TYPE =
       "application/vnd.contentful.management.v1+json";
-  // Used to map indices names
-  private static final Pattern REPLACEMENTS = Pattern.compile(":\\s+|\\s+");
-
   private final JenkinsJobClient jenkinsJobClient;
   private final Map<String, ElasticsearchClient> esClients;
+
+  /** Indices the webhook may delete from: one per crawled Contentful content type. */
+  private final Set<String> allowedIndices;
 
   /**
    * Full constructor: requires the configuration object and an ElasticSearch client.
@@ -62,9 +65,18 @@ public class SyncResource {
   public SyncResource(
       JenkinsJobClient jenkinsJobClient,
       ElasticsearchClient searchIndex,
-      ContentWsProperties properties) {
+      ContentWsProperties properties,
+      ContentCrawlConfiguration.Contentful contentfulConfiguration) {
     this.jenkinsJobClient = jenkinsJobClient;
     this.esClients = buildEsClients(properties, searchIndex);
+    this.allowedIndices =
+        Optional.ofNullable(contentfulConfiguration.getContentTypes())
+            .map(
+                contentTypes ->
+                    contentTypes.stream()
+                        .map(ElasticSearchUtils::getEsIdxName)
+                        .collect(Collectors.toUnmodifiableSet()))
+            .orElse(Set.of());
   }
 
   /**
@@ -96,7 +108,17 @@ public class SyncResource {
    */
   @PostMapping(consumes = CONTENTFUL_CONTENT_TYPE)
   public ResponseEntity<?> sync(HttpServletRequest request) {
-    WebHookRequest webHookRequest = WebHookRequest.fromRequest(request);
+    WebHookRequest webHookRequest;
+    try {
+      webHookRequest = WebHookRequest.fromRequest(request);
+    } catch (IllegalArgumentException ex) {
+      LOG.warn("Malformed synchronization request: {}", ex.getMessage());
+      return ResponseEntity.badRequest().build();
+    }
+    if (!esClients.containsKey(webHookRequest.getEnv())) {
+      LOG.warn("Unknown synchronization environment {}", webHookRequest.getEnv());
+      return ResponseEntity.badRequest().build();
+    }
     return Optional.ofNullable(webHookRequest.getTopic())
         .map(
             topic -> {
@@ -121,30 +143,31 @@ public class SyncResource {
    * Deletes a document from ElasticSearch.
    */
   private ResponseEntity<?> deleteDocument(WebHookRequest webHookRequest) {
+    String id = webHookRequest.getId();
+    String contentTypeId = webHookRequest.getContentTypeId();
+    if (id == null || id.isBlank() || contentTypeId == null || contentTypeId.isBlank()) {
+      LOG.warn("Deletion request without entry id or content type");
+      return ResponseEntity.badRequest().build();
+    }
+    String index = ElasticSearchUtils.getEsIdxName(contentTypeId);
+    if (!allowedIndices.contains(index)) {
+      LOG.warn("Deletion request for entry {} in index {}, which is not a content index", id, index);
+      return ResponseEntity.badRequest().build();
+    }
     try {
       DeleteResponse deleteResponse =
-          esClients
-              .get(webHookRequest.getEnv())
-              .delete(d -> d
-                  .index(getEsIdxName(webHookRequest.getContentTypeId()))
-                  .id(webHookRequest.getId()));
-      LOG.info("Entry deleted");
+          esClients.get(webHookRequest.getEnv()).delete(d -> d.index(index).id(id));
+      LOG.info("Entry {} deleted from {}", id, index);
 
       if (deleteResponse.result().jsonValue().equalsIgnoreCase("deleted")) {
         return ResponseEntity.ok().build();
       } else {
         return ResponseEntity.notFound().build();
       }
-    } catch (IOException ex) {
-      throw new RuntimeException(ex);
+    } catch (IOException | RuntimeException ex) {
+      LOG.error("Error deleting entry {} from index {}", id, index, ex);
+      return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
     }
-  }
-
-  /**
-   * Gets the idx name from a content type name.
-   */
-  private static String getEsIdxName(String contentTypeName) {
-    return REPLACEMENTS.matcher(contentTypeName).replaceAll("").toLowerCase();
   }
 
   /**

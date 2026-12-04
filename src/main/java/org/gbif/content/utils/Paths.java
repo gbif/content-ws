@@ -20,6 +20,9 @@ public class Paths {
 
   public static final String SYNC_RESOURCE_PATH = "/content/sync";
 
+  /** Contentful preview of a single entry, {@code /content/{id}/preview}. */
+  public static final String PREVIEW_PATH_PATTERN = "/content/*/preview";
+
   public static final String MENDELEY_CRAWL = "/mendeley/crawl";
 
   public static final String MENDELEY_CRAWL_START = "/mendeley/crawl/start";

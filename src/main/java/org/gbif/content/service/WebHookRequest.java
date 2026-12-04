@@ -68,7 +68,7 @@ public class WebHookRequest {
 
   private Topic topic;
 
-  private String env = "dev'";
+  private String env = "dev";
 
   /**
    * Element type to be modified.
@@ -146,9 +146,12 @@ public class WebHookRequest {
           .map(TOPICS::get)
           .ifPresent(webHookRequest::setTopic);
       JsonNode jsonWebHook = MAPPER.readTree(request.getInputStream());
-      webHookRequest.setType(jsonWebHook.at("/sys/type").asText());
-      webHookRequest.setId(jsonWebHook.at("/sys/id").asText());
-      webHookRequest.setContentTypeId(jsonWebHook.at("/sys/contentType/sys/id").asText());
+      if (jsonWebHook == null || !jsonWebHook.isObject()) {
+        throw new IllegalArgumentException("Webhook body must be a JSON object");
+      }
+      webHookRequest.setType(jsonWebHook.at("/sys/type").asText(null));
+      webHookRequest.setId(jsonWebHook.at("/sys/id").asText(null));
+      webHookRequest.setContentTypeId(jsonWebHook.at("/sys/contentType/sys/id").asText(null));
       webHookRequest.setEnv(Optional.ofNullable(request.getParameter("env")).orElse("dev"));
       return webHookRequest;
     } catch (IOException ex) {

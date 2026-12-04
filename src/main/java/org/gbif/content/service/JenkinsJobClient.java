@@ -15,15 +15,22 @@ package org.gbif.content.service;
 
 import org.gbif.content.config.SynchronizationProperties;
 
+import java.io.IOException;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
-import java.net.MalformedURLException;
-import java.net.URISyntaxException;
-import java.net.URL;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
-import org.apache.http.client.utils.URIBuilder;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
 
@@ -32,6 +39,8 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class JenkinsJobClient {
+
+  private static final Logger LOG = LoggerFactory.getLogger(JenkinsJobClient.class);
 
   public static final String TOKEN_PARAM = "token";
   public static final String ENV_PARAM = "environment";
@@ -50,13 +59,28 @@ public class JenkinsJobClient {
   }
 
   /**
-   * Executes the Jenkins Job.
+   * Executes the Jenkins Job. The caller must make sure the environment is configured.
    */
   public ResponseEntity<?> execute(String environment) {
     HttpURLConnection connection = null;
     try {
-      connection = (HttpURLConnection) buildJenkinsJobUrl(environment).openConnection();
-      HttpStatus jenkinsJobStatus = HttpStatus.resolve(connection.getResponseCode());
+      byte[] body = buildJobParameters(environment).getBytes(StandardCharsets.UTF_8);
+      // Parameters, including the token, go in the POST body so they don't end up in access logs
+      connection =
+          (HttpURLConnection) URI.create(syncProperties.getJenkinsJobUrl()).toURL().openConnection();
+      connection.setRequestMethod("POST");
+      connection.setConnectTimeout(syncProperties.getJenkinsTimeoutMs());
+      connection.setReadTimeout(syncProperties.getJenkinsTimeoutMs());
+      connection.setInstanceFollowRedirects(false);
+      connection.setDoOutput(true);
+      connection.setRequestProperty(
+          HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_FORM_URLENCODED_VALUE);
+      try (OutputStream out = connection.getOutputStream()) {
+        out.write(body);
+      }
+
+      int responseCode = connection.getResponseCode();
+      HttpStatus jenkinsJobStatus = HttpStatus.resolve(responseCode);
       if (jenkinsJobStatus != null
           && (jenkinsJobStatus.is1xxInformational() || jenkinsJobStatus.is2xxSuccessful())) {
         return ResponseEntity.status(HttpStatus.ACCEPTED)
@@ -65,29 +89,39 @@ public class JenkinsJobClient {
                 Optional.ofNullable(connection.getHeaderField(HttpHeaders.LOCATION)).orElse(""))
             .build();
       }
-      return ResponseEntity.status(jenkinsJobStatus).build();
-    } catch (Exception ex) {
-      return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(ex);
+      LOG.error("Jenkins sync job for environment {} returned HTTP {}", environment, responseCode);
+      return ResponseEntity.status(HttpStatus.BAD_GATEWAY).build();
+    } catch (IOException | RuntimeException ex) {
+      LOG.error("Error triggering the Jenkins sync job for environment {}", environment, ex);
+      return ResponseEntity.status(HttpStatus.BAD_GATEWAY).build();
     } finally {
       Optional.ofNullable(connection).ifPresent(HttpURLConnection::disconnect);
     }
   }
 
   /**
-   * Creates a Url instance to the Jenkins job.
+   * Builds the form-encoded parameters of the Jenkins job.
    */
-  public URL buildJenkinsJobUrl(String environment)
-      throws URISyntaxException, MalformedURLException {
-    SynchronizationProperties.EnvironmentConfig envConfig = syncProperties.getEnvironments().get(environment);
+  public String buildJobParameters(String environment) {
+    SynchronizationProperties.EnvironmentConfig envConfig =
         syncProperties.getEnvironments().get(environment);
-    return new URIBuilder(syncProperties.getJenkinsJobUrl())
-        .addParameter(TOKEN_PARAM, syncProperties.getToken())
-        .addParameter(CMD_PARAM, syncProperties.getCommand())
-        .addParameter(REPOSITORY_PARAM, envConfig.getRepository())
-        .addParameter(ENV_PARAM, environment)
-        .addParameter(CLASSIFIER_PARAM, syncProperties.getClassifier())
-        .addParameter(VERSION_PARAM, syncProperties.getVersion())
-        .build()
-        .toURL();
+    if (envConfig == null) {
+      throw new IllegalArgumentException("Unknown environment " + environment);
+    }
+    Map<String, String> params = new LinkedHashMap<>();
+    params.put(TOKEN_PARAM, syncProperties.getToken());
+    params.put(CMD_PARAM, syncProperties.getCommand());
+    params.put(REPOSITORY_PARAM, envConfig.getRepository());
+    params.put(ENV_PARAM, environment);
+    params.put(CLASSIFIER_PARAM, syncProperties.getClassifier());
+    params.put(VERSION_PARAM, syncProperties.getVersion());
+    return params.entrySet().stream()
+        .filter(e -> e.getValue() != null)
+        .map(
+            e ->
+                URLEncoder.encode(e.getKey(), StandardCharsets.UTF_8)
+                    + '='
+                    + URLEncoder.encode(e.getValue(), StandardCharsets.UTF_8))
+        .collect(Collectors.joining("&"));
   }
 }
